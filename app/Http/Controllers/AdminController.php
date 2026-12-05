@@ -20,6 +20,7 @@ use App\Services\BookingService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class AdminController extends Controller
 {
@@ -35,7 +36,7 @@ class AdminController extends Controller
             ->get();
 
         $confirmedTodayCount = Booking::whereDate('tanggal_main', $today)->where('status_booking', 'Dikonfirmasi')->count();
-        
+
         $revenueToday = Payment::whereDate('tanggal_pembayaran', $today)
             ->whereIn('status_pembayaran', ['Valid', 'Berhasil'])
             ->sum('jumlah_bayar');
@@ -76,10 +77,10 @@ class AdminController extends Controller
             $keyword = $request->search;
             $query->where(function ($q) use ($keyword) {
                 $q->where('nomor_booking', 'like', "%{$keyword}%")
-                  ->orWhereHas('customer', function ($cq) use ($keyword) {
-                      $cq->where('nama_pelanggan', 'like', "%{$keyword}%")
-                         ->orWhere('no_hp', 'like', "%{$keyword}%");
-                  });
+                    ->orWhereHas('customer', function ($cq) use ($keyword) {
+                        $cq->where('nama_pelanggan', 'like', "%{$keyword}%")
+                            ->orWhere('no_hp', 'like', "%{$keyword}%");
+                    });
             });
         }
 
@@ -96,10 +97,14 @@ class AdminController extends Controller
             'customer',
             'items',
             'additionalServices.additionalService',
-            'payments' => function ($q) { $q->latest(); },
+            'payments' => function ($q) {
+                $q->latest();
+            },
             'invoice',
             'statusLogs.user',
-            'rescheduleRequests' => function ($q) { $q->latest(); },
+            'rescheduleRequests' => function ($q) {
+                $q->latest();
+            },
             'review'
         ])->findOrFail($id);
 
@@ -157,89 +162,165 @@ class AdminController extends Controller
 
     public function verifyPayment(Request $request, $id)
     {
-        $payment = Payment::with('booking.customer')->findOrFail($id);
-        $action = $request->input('action'); // approve or reject
+        $request->validate([
+            'action' => 'required|in:approve,reject',
+        ]);
 
-        if ($action === 'approve') {
-            $payment->update([
-                'status_pembayaran' => 'Berhasil',
-                'tanggal_pembayaran' => now(),
-            ]);
-
-            $booking = $payment->booking;
-            
-            // If DP verified, confirm booking
-            if ($payment->jenis_pembayaran === 'DP') {
-                $booking->update(['status_booking' => 'Dikonfirmasi']);
-            }
-
-            // If outstanding reaches 0
-            if ($booking->outstanding <= 0) {
-                $booking->update(['status_booking' => 'Dikonfirmasi']);
-            }
-
-            // Auto-generate invoice if not exists
-            if (!$booking->invoice) {
-                $invoiceNumber = 'INV/PFA/' . date('Y') . '/' . date('m') . '/' . str_pad($payment->id, 4, '0', STR_PAD_LEFT);
-                Invoice::create([
-                    'nomor_invoice' => $invoiceNumber,
-                    'payment_id' => $payment->id,
-                    'booking_id' => $booking->id,
-                    'tanggal_invoice' => now(),
-                    'total_bayar' => $payment->jumlah_bayar,
-                ]);
-            }
-
-            BookingStatusLog::create([
-                'booking_id' => $booking->id,
-                'user_id' => Auth::id(),
-                'status_lama' => 'Menunggu Verifikasi',
-                'status_baru' => $booking->status_booking,
-                'keterangan' => "Pembayaran {$payment->jenis_pembayaran} sebesar Rp " . number_format($payment->jumlah_bayar, 0, ',', '.') . " telah diverifikasi oleh Admin.",
-            ]);
-
-            AuditLogService::log(
-                "Memverifikasi pembayaran {$payment->nomor_pembayaran} untuk booking {$booking->nomor_booking}",
-                'Payment',
-                $payment->id
-            );
-
-            if ($booking->customer?->user_id) {
-                Notification::create([
-                    'user_id' => $booking->customer->user_id,
-                    'title' => 'Pembayaran Terverifikasi',
-                    'message' => "Pembayaran {$payment->jenis_pembayaran} untuk booking {$booking->nomor_booking} telah diverifikasi. Booking Anda dikonfirmasi!",
-                    'type' => 'payment_approved',
-                    'link' => route('customer.bookings.show', $booking->id),
-                ]);
-            }
-
-            return back()->with('success', "Pembayaran {$payment->nomor_pembayaran} berhasil diverifikasi!");
-
-        } else {
-            // Reject
+        if ($request->input('action') === 'reject') {
             $request->validate([
                 'reason' => 'required|string|max:500',
             ]);
+        }
+
+        /*
+     * Check current payment status before opening the transaction.
+     * A processed payment must not be processed again.
+     */
+        $currentPayment = Payment::findOrFail($id);
+
+        if ($currentPayment->status_pembayaran !== 'Menunggu Verifikasi') {
+            return back()->with(
+                'error',
+                'Pembayaran ini sudah diproses dan tidak dapat diverifikasi ulang.'
+            );
+        }
+
+        $resultMessage = null;
+
+        DB::transaction(function () use ($request, $id, &$resultMessage) {
+            $payment = Payment::with('booking.customer')
+                ->lockForUpdate()
+                ->findOrFail($id);
+
+            /*
+         * Re-check inside the transaction to prevent race conditions.
+         */
+            if ($payment->status_pembayaran !== 'Menunggu Verifikasi') {
+                throw new \RuntimeException(
+                    'Pembayaran ini sudah diproses dan tidak dapat diverifikasi ulang.'
+                );
+            }
+
+            $booking = $payment->booking;
+
+            if (!$booking) {
+                throw new \RuntimeException(
+                    'Booking untuk pembayaran ini tidak ditemukan.'
+                );
+            }
+
+            /*
+         * APPROVE
+         */
+            if ($request->input('action') === 'approve') {
+                $payment->update([
+                    'status_pembayaran' => 'Berhasil',
+                    'tanggal_pembayaran' => now(),
+                ]);
+
+                $booking->refresh();
+
+                /*
+             * DP yang berhasil diverifikasi langsung mengonfirmasi booking.
+             * Full payment mengonfirmasi booking jika outstanding sudah 0.
+             */
+                if (
+                    $payment->jenis_pembayaran === 'DP'
+                    || $booking->outstanding <= 0
+                ) {
+                    $booking->update([
+                        'status_booking' => 'Dikonfirmasi',
+                    ]);
+                }
+
+                /*
+             * Generate invoice jika belum ada.
+             */
+                $booking->refresh();
+
+                if (!$booking->invoice) {
+                    $invoiceNumber = 'INV/PFA/' .
+                        date('Y') . '/' .
+                        date('m') . '/' .
+                        str_pad($payment->id, 4, '0', STR_PAD_LEFT);
+
+                    Invoice::create([
+                        'nomor_invoice' => $invoiceNumber,
+                        'payment_id' => $payment->id,
+                        'booking_id' => $booking->id,
+                        'tanggal_invoice' => now(),
+                        'total_bayar' => $payment->jumlah_bayar,
+                    ]);
+                }
+
+                $booking->refresh();
+
+                BookingStatusLog::create([
+                    'booking_id' => $booking->id,
+                    'user_id' => Auth::id(),
+                    'status_lama' => 'Menunggu Verifikasi',
+                    'status_baru' => $booking->status_booking,
+                    'keterangan' => 'Pembayaran ' .
+                        $payment->jenis_pembayaran .
+                        ' sebesar Rp ' .
+                        number_format($payment->jumlah_bayar, 0, ',', '.') .
+                        ' telah diverifikasi oleh Admin.',
+                ]);
+
+                AuditLogService::log(
+                    "Memverifikasi pembayaran {$payment->nomor_pembayaran} untuk booking {$booking->nomor_booking}",
+                    'Payment',
+                    $payment->id
+                );
+
+                if ($booking->customer?->user_id) {
+                    Notification::create([
+                        'user_id' => $booking->customer->user_id,
+                        'title' => 'Pembayaran Terverifikasi',
+                        'message' => "Pembayaran {$payment->jenis_pembayaran} untuk booking {$booking->nomor_booking} telah diverifikasi. Booking Anda dikonfirmasi!",
+                        'type' => 'payment_approved',
+                        'link' => route('customer.bookings.show', $booking->id),
+                    ]);
+                }
+
+                $resultMessage =
+                    "Pembayaran {$payment->nomor_pembayaran} berhasil diverifikasi!";
+
+                return;
+            }
+
+            /*
+         * REJECT
+         */
+            $reason = trim($request->input('reason'));
 
             $payment->update([
                 'status_pembayaran' => 'Ditolak',
-                'alasan_ditolak' => $request->reason,
+                'alasan_ditolak' => $reason,
             ]);
 
-            $booking = $payment->booking;
-            $booking->update(['status_booking' => 'Menunggu Pembayaran']);
+            $hasVerifiedPayment = $booking->payments()
+                ->whereIn('status_pembayaran', ['Valid', 'Berhasil'])
+                ->exists();
+
+            $newBookingStatus = $hasVerifiedPayment
+                ? 'Dikonfirmasi'
+                : 'Menunggu Pembayaran';
+
+            $booking->update([
+                'status_booking' => $newBookingStatus,
+            ]);
 
             BookingStatusLog::create([
                 'booking_id' => $booking->id,
                 'user_id' => Auth::id(),
                 'status_lama' => 'Menunggu Verifikasi',
-                'status_baru' => 'Menunggu Pembayaran',
-                'keterangan' => "Pembayaran ditolak. Alasan: {$request->reason}",
+                'status_baru' => $newBookingStatus,
+                'keterangan' => "Pembayaran ditolak. Alasan: {$reason}",
             ]);
 
             AuditLogService::log(
-                "Menolak pembayaran {$payment->nomor_pembayaran}. Alasan: {$request->reason}",
+                "Menolak pembayaran {$payment->nomor_pembayaran}. Alasan: {$reason}",
                 'Payment',
                 $payment->id
             );
@@ -248,16 +329,18 @@ class AdminController extends Controller
                 Notification::create([
                     'user_id' => $booking->customer->user_id,
                     'title' => 'Pembayaran Ditolak',
-                    'message' => "Bukti transfer booking {$booking->nomor_booking} ditolak: {$request->reason}. Silakan unggah bukti baru.",
+                    'message' => "Bukti transfer booking {$booking->nomor_booking} ditolak: {$reason}. Silakan unggah bukti baru.",
                     'type' => 'payment_rejected',
                     'link' => route('customer.bookings.show', $booking->id),
                 ]);
             }
 
-            return back()->with('success', "Pembayaran telah ditolak. Customer diberitahu untuk unggah ulang.");
-        }
-    }
+            $resultMessage =
+                'Pembayaran telah ditolak. Customer diberitahu untuk unggah ulang.';
+        });
 
+        return back()->with('success', $resultMessage);
+    }
     public function checkinIndex(Request $request)
     {
         $booking = null;
@@ -323,8 +406,8 @@ class AdminController extends Controller
         if ($request->filled('search')) {
             $k = $request->search;
             $query->where('nama_pelanggan', 'like', "%{$k}%")
-                  ->orWhere('email', 'like', "%{$k}%")
-                  ->orWhere('no_hp', 'like', "%{$k}%");
+                ->orWhere('email', 'like', "%{$k}%")
+                ->orWhere('no_hp', 'like', "%{$k}%");
         }
 
         $customers = $query->paginate(15)->withQueryString();
@@ -483,7 +566,7 @@ class AdminController extends Controller
 
         if ($action === 'approve') {
             $booking = $reschedule->booking;
-            
+
             // Re-check collision
             if (BookingService::checkCollision($reschedule->requested_court_id, $reschedule->requested_date->toDateString(), $reschedule->requested_jam_mulai, $reschedule->requested_jam_selesai, $booking->id)) {
                 return back()->with('error', 'Gagal approve: Slot tersebut sudah diambil oleh reservasi lain.');

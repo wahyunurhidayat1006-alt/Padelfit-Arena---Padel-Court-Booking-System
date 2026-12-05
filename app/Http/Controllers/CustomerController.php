@@ -107,10 +107,14 @@ class CustomerController extends Controller
             'court',
             'items',
             'additionalServices.additionalService',
-            'payments' => function ($q) { $q->latest(); },
+            'payments' => function ($q) {
+                $q->latest();
+            },
             'invoice',
             'review',
-            'rescheduleRequests' => function ($q) { $q->latest(); }
+            'rescheduleRequests' => function ($q) {
+                $q->latest();
+            }
         ])->where('customer_id', $customer->id)->findOrFail($id);
 
         $bank = config('padelfit.bank_account');
@@ -121,7 +125,9 @@ class CustomerController extends Controller
     public function uploadProof(Request $request, $id)
     {
         $customer = $this->getCustomer();
-        $booking = Booking::where('customer_id', $customer->id)->findOrFail($id);
+
+        $booking = Booking::where('customer_id', $customer->id)
+            ->findOrFail($id);
 
         $request->validate([
             'payment_type' => 'required|in:DP,Pelunasan',
@@ -132,12 +138,39 @@ class CustomerController extends Controller
             'payment_proof.max' => 'Ukuran file maksimal adalah 5MB.',
         ]);
 
-        $filePath = $request->file('payment_proof')->store('payment-proofs', 'public');
-        $paymentType = $request->payment_type;
+        $paymentType = $request->input('payment_type');
 
+        /*
+     * DP
+     */
         if ($paymentType === 'DP') {
-            $payment = $booking->payments()->where('jenis_pembayaran', 'DP')->first();
+            $payment = $booking->payments()
+                ->where('jenis_pembayaran', 'DP')
+                ->latest()
+                ->first();
+
+            /*
+         * Payment DP yang sudah diproses tidak boleh
+         * diganti dengan bukti baru.
+         *
+         * Ditolak = boleh upload ulang.
+         */
+            if ($payment && in_array($payment->status_pembayaran, [
+                'Menunggu Verifikasi',
+                'Valid',
+                'Berhasil',
+            ], true)) {
+                return back()->with(
+                    'error',
+                    'Bukti pembayaran DP sedang diproses atau sudah berhasil diverifikasi. Upload ulang tidak diperbolehkan.'
+                );
+            }
+
+            $filePath = $request->file('payment_proof')
+                ->store('payment-proofs', 'public');
+
             if ($payment) {
+                // Payment sebelumnya Ditolak → gunakan payment yang sama
                 $payment->update([
                     'bukti_pembayaran' => $filePath,
                     'status_pembayaran' => 'Menunggu Verifikasi',
@@ -157,12 +190,51 @@ class CustomerController extends Controller
                     'tanggal_pembayaran' => now(),
                 ]);
             }
-        } else {
-            // Pelunasan
-            $outstanding = $booking->outstanding;
-            if ($outstanding <= 0) {
-                return back()->with('error', 'Tagihan booking ini sudah lunas.');
+        }
+
+        /*
+     * Pelunasan
+     */ else {
+            $hasVerifiedDp = $booking->payments()
+                ->where('jenis_pembayaran', 'DP')
+                ->whereIn('status_pembayaran', ['Valid', 'Berhasil'])
+                ->exists();
+
+            if (!$hasVerifiedDp) {
+                return back()->with(
+                    'error',
+                    'Pelunasan belum dapat dilakukan karena pembayaran DP belum diverifikasi.'
+                );
             }
+
+            $outstanding = $booking->outstanding;
+
+            if ($outstanding <= 0) {
+                return back()->with(
+                    'error',
+                    'Tagihan booking ini sudah lunas.'
+                );
+            }
+
+            /*
+         * Jangan membuat payment pelunasan kedua
+         * jika payment sebelumnya masih menunggu verifikasi.
+         */
+            $pendingSettlement = $booking->payments()
+                ->where('jenis_pembayaran', 'Pelunasan')
+                ->where('status_pembayaran', 'Menunggu Verifikasi')
+                ->latest()
+                ->first();
+
+            if ($pendingSettlement) {
+                return back()->with(
+                    'error',
+                    'Bukti pelunasan sedang menunggu verifikasi Admin. Upload ulang tidak diperbolehkan.'
+                );
+            }
+
+            $filePath = $request->file('payment_proof')
+                ->store('payment-proofs', 'public');
 
             $payment = Payment::create([
                 'nomor_pembayaran' => 'PAY-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3))),
@@ -196,9 +268,128 @@ class CustomerController extends Controller
             'link' => route('customer.bookings.show', $booking->id),
         ]);
 
-        return back()->with('success', "Bukti transfer {$paymentType} berhasil diunggah! Mohon menunggu verifikasi oleh tim kasir/admin.");
+        // Buat pesan WhatsApp setelah bukti pembayaran berhasil diunggah.
+        $whatsappNumber = config('padelfit.whatsapp_admin');
+
+        $jumlahBayar = $payment->jumlah_bayar;
+
+        $whatsappMessage = "Halo Admin PadelFit Arena,%0A%0A"
+            . "Saya sudah mengunggah bukti pembayaran.%0A%0A"
+            . "Booking: {$booking->nomor_booking}%0A"
+            . "Jenis Pembayaran: {$paymentType}%0A"
+            . "Jumlah: Rp " . number_format($jumlahBayar, 0, ',', '.') . "%0A"
+            . "Status: Menunggu Verifikasi%0A%0A"
+            . "Mohon dilakukan verifikasi. Terima kasih.";
+
+        $whatsappUrl = 'https://wa.me/' . $whatsappNumber . '?text=' . $whatsappMessage;
+
+        return redirect()
+            ->route('customer.bookings.show', $booking->id)
+            ->with('success', "Bukti transfer {$paymentType} berhasil diunggah! Mohon menunggu verifikasi oleh tim kasir/admin.")
+            ->with('whatsapp_redirect', $whatsappUrl);
+    }
+    public function uploadGuestProof(Request $request, string $token)
+{
+    $request->validate([
+        'payment_proof' => 'required|file|mimes:jpg,jpeg,png,pdf|max:5120',
+    ], [
+        'payment_proof.required' => 'Unggah berkas bukti pembayaran.',
+        'payment_proof.mimes' => 'Bukti pembayaran harus berformat JPG, PNG, atau PDF.',
+        'payment_proof.max' => 'Ukuran file maksimal adalah 5MB.',
+    ]);
+
+    $booking = Booking::with('customer')
+        ->where('qr_code_token', $token)
+        ->firstOrFail();
+
+    // Guest harus benar-benar tidak terhubung ke user account.
+    if ($booking->customer->user_id !== null) {
+        abort(403);
     }
 
+    // Jangan menerima pembayaran untuk booking yang sudah dibatalkan.
+    if ($booking->status_booking === 'Batal') {
+        return back()->with('error', 'Booking ini sudah dibatalkan.');
+    }
+
+    // Pastikan booking belum lunas.
+    if ($booking->outstanding <= 0) {
+        return back()->with('error', 'Booking ini sudah lunas.');
+    }
+
+    // Guest hanya dapat mengunggah DP pada tahap pembayaran pertama.
+    $verifiedDp = $booking->payments()
+        ->where('jenis_pembayaran', 'DP')
+        ->whereIn('status_pembayaran', ['Valid', 'Berhasil'])
+        ->exists();
+
+    if ($verifiedDp) {
+        return back()->with(
+            'error',
+            'DP booking ini sudah diverifikasi. Untuk pelunasan, silakan hubungi Admin.'
+        );
+    }
+
+    // Jangan menerima upload kedua ketika DP masih menunggu verifikasi.
+    $pendingDp = $booking->payments()
+        ->where('jenis_pembayaran', 'DP')
+        ->where('status_pembayaran', 'Menunggu Verifikasi')
+        ->latest()
+        ->first();
+
+    if ($pendingDp) {
+        return back()->with(
+            'error',
+            'Bukti pembayaran DP sedang menunggu verifikasi Admin.'
+        );
+    }
+
+    $filePath = $request->file('payment_proof')
+        ->store('payment-proofs', 'public');
+
+    $payment = Payment::create([
+        'nomor_pembayaran' => 'PAY-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3))),
+        'booking_id' => $booking->id,
+        'jenis_pembayaran' => 'DP',
+        'total_tagihan' => $booking->grand_total,
+        'jumlah_bayar' => $booking->dp_amount,
+        'metode_pembayaran' => 'Transfer Bank BCA',
+        'bukti_pembayaran' => $filePath,
+        'status_pembayaran' => 'Menunggu Verifikasi',
+        'tanggal_pembayaran' => now(),
+    ]);
+
+    $booking->update([
+        'status_booking' => 'Menunggu Verifikasi',
+    ]);
+
+    AuditLogService::log(
+        "Guest mengunggah bukti pembayaran DP untuk booking {$booking->nomor_booking}",
+        'Payment',
+        $booking->id,
+        null
+    );
+
+    $whatsappNumber = config('padelfit.whatsapp_admin');
+
+    $whatsappMessage = "Halo Admin PadelFit Arena,%0A%0A"
+        . "Saya sudah mengunggah bukti pembayaran.%0A%0A"
+        . "Booking: {$booking->nomor_booking}%0A"
+        . "Jenis Pembayaran: DP%0A"
+        . "Jumlah: Rp " . number_format($payment->jumlah_bayar, 0, ',', '.') . "%0A"
+        . "Status: Menunggu Verifikasi%0A%0A"
+        . "Mohon dilakukan verifikasi. Terima kasih.";
+
+    $whatsappUrl = 'https://wa.me/' . $whatsappNumber . '?text=' . $whatsappMessage;
+
+    return redirect()
+        ->route('invoices.public-show', $booking->qr_code_token)
+        ->with(
+            'success',
+            'Bukti transfer DP berhasil diunggah! Mohon menunggu verifikasi oleh tim kasir/admin.'
+        )
+        ->with('whatsapp_redirect', $whatsappUrl);
+}
     public function requestCancel(Request $request, $id)
     {
         $customer = $this->getCustomer();
@@ -273,12 +464,43 @@ class CustomerController extends Controller
     {
         $invoice = Invoice::with(['booking.customer', 'booking.court', 'booking.items', 'booking.additionalServices.additionalService', 'booking.payments', 'payment'])->findOrFail($id);
 
-        // Security check
-        if (!Auth::user()->isAdmin() && !Auth::user()->isOwner()) {
+        // Security check: must be authenticated
+        if (!Auth::check()) {
+            abort(403, 'Akses Ditolak: Silakan masuk terlebih dahulu.');
+        }
+
+        $user = Auth::user();
+        if (!$user->isAdmin() && !$user->isOwner()) {
             $customer = $this->getCustomer();
             if ($invoice->booking->customer_id != $customer->id) {
-                abort(403, 'Akses Ditolak.');
+                abort(403, 'Akses Ditolak: Anda tidak memiliki akses ke invoice ini.');
             }
+        }
+
+        return view('customer.invoices.show', compact('invoice'));
+    }
+
+    public function showPublicInvoice(string $token)
+    {
+        $booking = Booking::with([
+            'customer',
+            'court',
+            'items',
+            'additionalServices.additionalService',
+            'payments',
+            'invoice.payment'
+        ])->where('qr_code_token', $token)->firstOrFail();
+
+        $invoice = $booking->invoice;
+        if (!$invoice) {
+            $payment = $booking->latestPayment ?? $booking->payments()->latest()->first();
+            $invoice = new Invoice([
+                'nomor_invoice' => 'PROFORMA-' . $booking->nomor_booking,
+                'tanggal_invoice' => $booking->created_at ?? now(),
+                'total_bayar' => $payment ? $payment->jumlah_bayar : $booking->dp_amount,
+            ]);
+            $invoice->setRelation('booking', $booking);
+            $invoice->setRelation('payment', $payment);
         }
 
         return view('customer.invoices.show', compact('invoice'));

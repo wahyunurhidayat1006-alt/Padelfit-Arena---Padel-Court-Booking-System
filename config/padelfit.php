@@ -5,7 +5,7 @@ return [
     'tagline' => 'Premium International Standard Padel Club & Academy',
     'address' => env('PADELFIT_ADDRESS', 'Jl. Sunset Avenue No. 88, Sport Hub Center, Jakarta Selatan 12430'),
     'google_maps_url' => env('PADELFIT_MAPS_URL', 'https://maps.google.com/?q=PadelFit+Arena+Jakarta'),
-    'whatsapp_admin' => env('WHATSAPP_ADMIN_NUMBER', '6281234567890'),
+    'whatsapp_admin' => env('WHATSAPP_ADMIN_NUMBER', ''),
     'email' => env('PADELFIT_EMAIL', 'info@padelfit.id'),
     'instagram' => env('PADELFIT_INSTAGRAM', '@padelfit.arena'),
     'operating_hours' => [

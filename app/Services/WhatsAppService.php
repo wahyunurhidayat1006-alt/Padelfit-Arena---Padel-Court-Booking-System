@@ -12,7 +12,7 @@ class WhatsAppService
         $customer = $booking->customer;
         $court = $booking->court;
         $bank = config('padelfit.bank_account');
-        
+
         $lines = [];
         $lines[] = "🎾 *KONFIRMASI RESERVASI {$venueName}*";
         $lines[] = "───────────────────────────";
@@ -29,7 +29,7 @@ class WhatsAppService
         $lines[] = "";
         $lines[] = "💵 *RINCIAN BIAYA:*";
         $lines[] = "• Biaya Lapangan: Rp " . number_format($booking->total_biaya_lapangan, 0, ',', '.');
-        
+
         if ($booking->total_biaya_layanan > 0) {
             $lines[] = "• Layanan Tambahan: Rp " . number_format($booking->total_biaya_layanan, 0, ',', '.');
             foreach ($booking->additionalServices as $svc) {
@@ -37,12 +37,12 @@ class WhatsAppService
                 $lines[] = "   - {$serviceName} ({$svc->qty}x): Rp " . number_format($svc->subtotal, 0, ',', '.');
             }
         }
-        
+
         if ($booking->discount_amount > 0) {
             $promoCode = $booking->promo ? $booking->promo->code : 'PROMO';
             $lines[] = "• Diskon Promo ({$promoCode}): -Rp " . number_format($booking->discount_amount, 0, ',', '.');
         }
-        
+
         $lines[] = "• *Grand Total:* Rp " . number_format($booking->grand_total, 0, ',', '.');
         $lines[] = "• *Kewajiban DP (50%):* Rp " . number_format($booking->dp_amount, 0, ',', '.');
         $lines[] = "";
@@ -51,6 +51,10 @@ class WhatsAppService
         $lines[] = "No. Rek: `" . ($bank['account_number'] ?? '88209981221') . "`";
         $lines[] = "A.n: " . ($bank['account_name'] ?? 'PT PadelFit Arena Indonesia');
         $lines[] = "";
+        if ($booking->qr_code_token) {
+            $lines[] = "🔗 *Lihat Invoice / Status Reservasi:* " . route('invoices.public-show', $booking->qr_code_token);
+            $lines[] = "";
+        }
         $lines[] = "Mohon verifikasi status DP saya. Terima kasih! 🙏";
 
         return implode("\n", $lines);
@@ -63,7 +67,7 @@ class WhatsAppService
 
     public static function generateWhatsAppUrl(Booking $booking): string
     {
-        $adminPhone = config('padelfit.admin_whatsapp', '6281234567890');
+        $adminPhone = config('padelfit.whatsapp_admin', '');
         $adminPhone = preg_replace('/[^0-9]/', '', $adminPhone);
         if (str_starts_with($adminPhone, '0')) {
             $adminPhone = '62' . substr($adminPhone, 1);

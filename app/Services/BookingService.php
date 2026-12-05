@@ -8,6 +8,8 @@ use App\Models\BookingAdditionalService;
 use App\Models\BookingStatusLog;
 use App\Models\Court;
 use App\Models\Customer;
+use App\Models\Trainer;
+use App\Models\TrainerSchedule;
 use App\Models\AdditionalService;
 use App\Models\Promo;
 use App\Models\PromoUsage;
@@ -19,6 +21,29 @@ use Exception;
 
 class BookingService
 {
+    public const HOURLY_RATE = 200000.0;
+    public const PACKAGE_PRICE = 500000.0;
+    public const PACKAGE_DURATION = 3;
+    public const PACKAGE_WINDOW_START = '09:00:00';
+    public const PACKAGE_WINDOW_END = '18:00:00';
+    public const OPERATING_OPEN = '07:00:00';
+    public const OPERATING_CLOSE = '21:00:00';
+
+    /**
+     * Check if duration and time slot qualify for the 3-hour package (09:00 - 18:00 WIB)
+     */
+    public static function isPackageEligible(int $durasi, string $jamMulai): bool
+    {
+        if ($durasi !== self::PACKAGE_DURATION) {
+            return false;
+        }
+
+        $start = Carbon::parse($jamMulai)->format('H:i:s');
+        $end = Carbon::parse($jamMulai)->addHours($durasi)->format('H:i:s');
+
+        return ($start >= self::PACKAGE_WINDOW_START && $end <= self::PACKAGE_WINDOW_END);
+    }
+
     /**
      * Check if requested slot overlaps with any active bookings on the same court and date.
      * Overlap condition:
@@ -41,7 +66,7 @@ class BookingService
             ])
             ->where(function ($q) use ($jamMulaiFormatted, $jamSelesaiFormatted) {
                 $q->where('jam_mulai', '<', $jamSelesaiFormatted)
-                  ->where('jam_selesai', '>', $jamMulaiFormatted);
+                    ->where('jam_selesai', '>', $jamMulaiFormatted);
             });
 
         if ($excludeBookingId) {
@@ -53,30 +78,50 @@ class BookingService
 
     /**
      * Calculate court price breakdown across requested duration
+     * Supports standard flat rate Rp200.000/hour and 3-hour Package Rp500.000 (09:00 - 18:00 WIB).
      */
     public static function calculateCourtPrice(Court $court, string $date, string $jamMulai, int $durasi): array
     {
         $items = [];
-        $totalBiaya = 0.0;
         $startCarbon = Carbon::parse($jamMulai);
+        $isPackage = self::isPackageEligible($durasi, $jamMulai);
 
-        for ($i = 0; $i < $durasi; $i++) {
-            $slotStart = $startCarbon->copy()->addHours($i);
-            $timeString = $slotStart->format('H:i:s');
-            $rate = $court->getHourlyRate($timeString);
-            
-            $items[] = [
-                'court_id' => $court->id,
-                'jam_slot' => $timeString,
-                'tarif_jam_snapshot' => $rate,
-                'subtotal' => $rate,
-            ];
-            $totalBiaya += $rate;
+        if ($isPackage) {
+            $totalBiaya = self::PACKAGE_PRICE;
+            // 500.000 distributed across 3 slots: 166.667 + 166.667 + 166.666 = 500.000
+            $rates = [166667.0, 166667.0, 166666.0];
+            for ($i = 0; $i < $durasi; $i++) {
+                $slotStart = $startCarbon->copy()->addHours($i);
+                $timeString = $slotStart->format('H:i:s');
+                $rate = $rates[$i] ?? round($totalBiaya / $durasi);
+
+                $items[] = [
+                    'court_id' => $court->id,
+                    'jam_slot' => $timeString,
+                    'tarif_jam_snapshot' => $rate,
+                    'subtotal' => $rate,
+                ];
+            }
+        } else {
+            $rate = self::HOURLY_RATE;
+            $totalBiaya = $rate * $durasi;
+            for ($i = 0; $i < $durasi; $i++) {
+                $slotStart = $startCarbon->copy()->addHours($i);
+                $timeString = $slotStart->format('H:i:s');
+
+                $items[] = [
+                    'court_id' => $court->id,
+                    'jam_slot' => $timeString,
+                    'tarif_jam_snapshot' => $rate,
+                    'subtotal' => $rate,
+                ];
+            }
         }
 
         return [
             'items' => $items,
             'total_biaya_lapangan' => $totalBiaya,
+            'is_package_applied' => $isPackage,
         ];
     }
 
@@ -112,55 +157,226 @@ class BookingService
     }
 
     /**
-     * Validate & apply promo code
+     * Check if a customer is a new customer based on database booking history.
+     * Must have ZERO prior non-cancelled/non-rejected bookings.
      */
-    public static function applyPromo(?string $promoCode, float $subtotal, ?int $customerId = null): array
+    public static function isNewCustomer(?int $customerId = null, ?string $email = null, ?string $phone = null): bool
     {
+        if ($customerId) {
+            $hasBooking = Booking::where('customer_id', $customerId)
+                ->whereNotIn('status_booking', ['Dibatalkan', 'Ditolak'])
+                ->exists();
+            if ($hasBooking) {
+                return false;
+            }
+        }
+
+        if ($email) {
+            $customerIds = Customer::where('email', $email)->pluck('id');
+            if ($customerIds->isNotEmpty()) {
+                $hasBooking = Booking::whereIn('customer_id', $customerIds)
+                    ->whereNotIn('status_booking', ['Dibatalkan', 'Ditolak'])
+                    ->exists();
+                if ($hasBooking) {
+                    return false;
+                }
+            }
+        }
+
+        if ($phone) {
+            $customerIds = Customer::where('no_hp', $phone)->pluck('id');
+
+            if ($customerIds->isNotEmpty()) {
+                $hasBooking = Booking::whereIn('customer_id', $customerIds)
+                    ->whereNotIn('status_booking', ['Dibatalkan', 'Ditolak'])
+                    ->exists();
+
+                if ($hasBooking) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Validate & apply promo code.
+     * Supports:
+     * - New Customer Discount (15%, non-stackable, one-time per customer)
+     * - Database promos (PADEL10, HEMAT50000)
+     */
+    public static function applyPromo(
+        ?string $promoCode,
+        float $subtotal,
+        ?int $customerId = null,
+        ?string $email = null,
+        ?string $phone = null
+    ): array {
         if (empty($promoCode)) {
-            return ['promo' => null, 'discount_amount' => 0.0, 'message' => null];
+            return [
+                'promo' => null,
+                'discount_amount' => 0.0,
+                'message' => null,
+            ];
         }
 
-        $promo = Promo::where('code', strtoupper(trim($promoCode)))->first();
+        $codeUpper = strtoupper(trim($promoCode));
+
+        /*
+     * NEW15 / New Customer Discount
+     *
+     * NEW15 is a real Promo record and is limited to:
+     * - registered customers only
+     * - one successful usage per customer
+     * - first valid booking
+     * - non-stackable
+     */
+        if (in_array($codeUpper, [
+            'NEWCUSTOMER',
+            'NEW15',
+            'BARU15',
+            'NEW-CUSTOMER',
+            'NEW_CUSTOMER',
+        ], true)) {
+            $promo = Promo::where('code', 'NEW15')->first();
+
+            if (!$promo) {
+                return [
+                    'promo' => null,
+                    'discount_amount' => 0.0,
+                    'message' => 'Promo New Customer belum tersedia.',
+                ];
+            }
+
+            if ($promo->status !== 'active') {
+                return [
+                    'promo' => null,
+                    'discount_amount' => 0.0,
+                    'message' => 'Promo New Customer sedang tidak aktif.',
+                ];
+            }
+
+            $today = now()->toDateString();
+
+            if ($promo->start_date && $today < $promo->start_date->toDateString()) {
+                return [
+                    'promo' => null,
+                    'discount_amount' => 0.0,
+                    'message' => 'Promo New Customer belum mulai berlaku.',
+                ];
+            }
+
+            if ($promo->end_date && $today > $promo->end_date->toDateString()) {
+                return [
+                    'promo' => null,
+                    'discount_amount' => 0.0,
+                    'message' => 'Promo New Customer sudah kadaluarsa.',
+                ];
+            }
+
+            /*
+         * NEW15 requires a registered customer.
+         */
+            if (!$customerId) {
+                return [
+                    'promo' => null,
+                    'discount_amount' => 0.0,
+                    'message' => 'Diskon New Customer 15% hanya berlaku untuk customer yang memiliki akun.',
+                ];
+            }
+
+            /*
+         * NEW15 can only be used once per customer.
+         */
+            $alreadyUsed = PromoUsage::where('promo_id', $promo->id)
+                ->where('customer_id', $customerId)
+                ->exists();
+
+            if ($alreadyUsed) {
+                return [
+                    'promo' => null,
+                    'discount_amount' => 0.0,
+                    'message' => 'Promo NEW15 hanya dapat digunakan satu kali per customer.',
+                ];
+            }
+
+            /*
+         * Customer must still qualify as a new customer.
+         */
+            $isNewCustomer = self::isNewCustomer(
+                $customerId,
+                $email,
+                $phone
+            );
+
+            if (!$isNewCustomer) {
+                return [
+                    'promo' => null,
+                    'discount_amount' => 0.0,
+                    'message' => 'Diskon New Customer 15% hanya berlaku untuk pemesanan pertama kali.',
+                ];
+            }
+
+            $discount = round($subtotal * 0.15);
+
+            if ($promo->maximum_discount && $discount > $promo->maximum_discount) {
+                $discount = (float) $promo->maximum_discount;
+            }
+
+            return [
+                'promo' => $promo,
+                'discount_amount' => (float) $discount,
+                'message' => 'Diskon New Customer 15% berhasil digunakan! Hemat Rp ' .
+                    number_format($discount, 0, ',', '.'),
+            ];
+        }
+
+        /*
+     * Existing database promos.
+     */
+        $promo = Promo::where('code', $codeUpper)->first();
+
         if (!$promo) {
-            return ['promo' => null, 'discount_amount' => 0.0, 'message' => 'Kode promo tidak ditemukan.'];
+            return [
+                'promo' => null,
+                'discount_amount' => 0.0,
+                'message' => 'Kode promo tidak ditemukan.',
+            ];
         }
 
+        /*
+     * Only one promo code is accepted by the booking flow.
+     * Therefore generic promo stacking is not possible through this endpoint.
+     */
         $check = $promo->isValid($subtotal, $customerId);
+
         if (!$check['valid']) {
-            return ['promo' => null, 'discount_amount' => 0.0, 'message' => $check['message']];
+            return [
+                'promo' => null,
+                'discount_amount' => 0.0,
+                'message' => $check['message'],
+            ];
         }
 
-        $discount = $promo->calculateDiscount($subtotal);
+        $discount = (float) $promo->calculateDiscount($subtotal);
+
         return [
             'promo' => $promo,
             'discount_amount' => $discount,
-            'message' => 'Promo berhasil digunakan! Hemat Rp ' . number_format($discount, 0, ',', '.')
+            'message' => 'Promo berhasil digunakan! Hemat Rp ' .
+                number_format($discount, 0, ',', '.'),
         ];
     }
-
-    /**
-     * Generate unique booking code: PFA-YYYYMMDD-XXXX
-     */
     public static function generateBookingNumber(): string
     {
-        $prefix = 'PFA-' . date('Ymd') . '-';
-        $latest = Booking::where('nomor_booking', 'like', $prefix . '%')
-            ->orderBy('id', 'desc')
-            ->first();
+        do {
+            $nomorBooking = 'PFA-' . now()->format('Ymd') . '-' . strtoupper(bin2hex(random_bytes(4)));
+        } while (Booking::where('nomor_booking', $nomorBooking)->exists());
 
-        if ($latest) {
-            $lastNum = (int)substr($latest->nomor_booking, -4);
-            $nextNum = str_pad($lastNum + 1, 4, '0', STR_PAD_LEFT);
-        } else {
-            $nextNum = '0001';
-        }
-
-        return $prefix . $nextNum;
+        return $nomorBooking;
     }
 
-    /**
-     * Complete Booking Creation Workflow in DB::transaction()
-     */
     public static function createBooking(Customer $customer, array $data): array
     {
         return DB::transaction(function () use ($customer, $data) {
@@ -189,17 +405,48 @@ class BookingService
             $requestedEnd = $jamSelesaiCarbon;
 
             if ($requestedStart->lt($openTime) || $requestedEnd->gt($closeTime)) {
-                throw new Exception("Reservasi hanya dapat dilakukan pada jam operasional: 07:00 — 21:00 WIB.");
+                throw new Exception("Reservasi hanya dapat dilakukan pada jam operasional: 07:00 â€” 21:00 WIB.");
             }
 
             // Anti-Double Booking Collision Check
             if (self::checkCollision($courtId, $date, $jamMulai, $jamSelesai)) {
                 throw new Exception("Slot yang Anda pilih baru saja dipesan oleh customer lain. Silakan pilih waktu lain.");
             }
+            // Validate Trainer
+            $trainerId = $data['trainer_id'] ?? null;
+            $trainer = null;
+
+            if ($trainerId !== null && $trainerId !== '') {
+                $trainerId = (int) $trainerId;
+
+                $trainer = Trainer::lockForUpdate()->find($trainerId);
+
+                if (!$trainer) {
+                    throw new Exception("Trainer yang dipilih tidak ditemukan.");
+                }
+
+                if (strtolower((string) $trainer->status) !== 'aktif') {
+                    throw new Exception("Trainer yang dipilih sedang tidak aktif.");
+                }
+
+                $trainerConflict = TrainerSchedule::query()
+                    ->where('trainer_id', $trainerId)
+                    ->whereDate('tanggal', $date)
+                    ->where('status', 'dijadwalkan')
+                    ->where('jam_mulai', '<', $jamSelesai)
+                    ->where('jam_selesai', '>', $jamMulai)
+                    ->lockForUpdate()
+                    ->exists();
+
+                if ($trainerConflict) {
+                    throw new Exception("Trainer yang Anda pilih sudah memiliki jadwal pada waktu tersebut. Silakan pilih trainer atau waktu lain.");
+                }
+            }
 
             // Calculate Court Price
             $courtCalculation = self::calculateCourtPrice($court, $date, $jamMulai, $durasi);
             $totalBiayaLapangan = $courtCalculation['total_biaya_lapangan'];
+            $isPackageApplied = $courtCalculation['is_package_applied'] ?? false;
 
             // Calculate Services
             $servicesData = $data['services'] ?? [];
@@ -208,9 +455,9 @@ class BookingService
 
             $subtotal = $totalBiayaLapangan + $totalBiayaLayanan;
 
-            // Apply Promo
+            // Apply Promo (Checks Database for new customer eligibility)
             $promoCode = $data['promo_code'] ?? null;
-            $promoResult = self::applyPromo($promoCode, $subtotal, $customer->id);
+            $promoResult = self::applyPromo($promoCode, $subtotal, $customer->id, $customer->email, $customer->no_hp);
             $promo = $promoResult['promo'];
             $discountAmount = $promoResult['discount_amount'];
 
@@ -227,11 +474,12 @@ class BookingService
                 'customer_id' => $customer->id,
                 'court_id' => $court->id,
                 'tanggal_main' => $date,
+                'trainer_id' => $trainerId,
                 'jam_mulai' => $jamMulai,
                 'jam_selesai' => $jamSelesai,
                 'durasi' => $durasi,
                 'promo_id' => $promo?->id,
-                'is_package_applied' => false,
+                'is_package_applied' => $isPackageApplied,
                 'total_biaya_lapangan' => $totalBiayaLapangan,
                 'total_biaya_layanan' => $totalBiayaLayanan,
                 'discount_amount' => $discountAmount,
@@ -240,6 +488,18 @@ class BookingService
                 'status_booking' => 'Menunggu Pembayaran',
                 'qr_code_token' => $qrToken,
             ]);
+
+            // Create Trainer Schedule
+            if ($trainerId !== null) {
+                TrainerSchedule::create([
+                    'booking_id' => $booking->id,
+                    'trainer_id' => $trainerId,
+                    'tanggal' => $date,
+                    'jam_mulai' => $jamMulai,
+                    'jam_selesai' => $jamSelesai,
+                    'status' => 'dijadwalkan',
+                ]);
+            }
 
             // Save Booking Items
             foreach ($courtCalculation['items'] as $item) {

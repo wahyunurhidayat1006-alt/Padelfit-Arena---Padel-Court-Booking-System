@@ -10,6 +10,7 @@ class Booking extends Model
         'nomor_booking',
         'customer_id',
         'court_id',
+        'trainer_id',
         'tanggal_main',
         'jam_mulai',
         'jam_selesai',
@@ -51,6 +52,10 @@ class Booking extends Model
     public function court()
     {
         return $this->belongsTo(Court::class);
+    }
+    public function trainer()
+    {
+        return $this->belongsTo(Trainer::class);
     }
 
     public function items()

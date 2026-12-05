@@ -349,4 +349,18 @@
     </div>
 </div>
 
+@if(session('whatsapp_redirect'))
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const whatsappUrl = @json(session('whatsapp_redirect'));
+
+            if (whatsappUrl) {
+                setTimeout(function () {
+                    window.location.href = whatsappUrl;
+                }, 500);
+            }
+        });
+    </script>
+@endif
+
 @endsection

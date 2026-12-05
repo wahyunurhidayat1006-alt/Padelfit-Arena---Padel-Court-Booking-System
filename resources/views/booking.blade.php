@@ -105,10 +105,11 @@
                         <div>
                             <label class="block text-xs font-semibold text-slate-700 mb-2">Durasi Main</label>
                             <select name="durasi" id="durasi" onchange="recalculatePrice()" class="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 text-sm font-medium">
-                                <option value="1">1 Jam</option>
-                                <option value="2" selected>2 Jam (Rekomendasi Match)</option>
-                                <option value="3">3 Jam</option>
-                                <option value="4">4 Jam</option>
+                                <option value="1">1 Jam (Rp 200.000)</option>
+                                <option value="2" selected>2 Jam — Rekomendasi Match (Rp 400.000)</option>
+                                <option value="3">3 Jam — Paket Hemat Rp 500.000 (09:00 - 18:00)</option>
+                                <option value="4">4 Jam (Rp 800.000)</option>
+                                <option value="6">6 Jam (Rp 1.200.000)</option>
                             </select>
                         </div>
                         <div>
@@ -148,165 +149,292 @@
                         <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-400 inline-block"></span> Sudah Dipesan</span>
                     </div>
 
-                    <div id="collision-alert" class="hidden mt-4 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                    <div id="collision-alert-inline" class="hidden mt-4 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
                         Slot jam yang Anda pilih bentrok dengan reservasi lain. Silakan pilih jam atau durasi lain.
                     </div>
                 </div>
 
-                <!-- STEP 4: LAYANAN TAMBAHAN -->
-                <div class="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xs">
-                    <div class="flex items-center gap-3 mb-6">
-                        <div class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-sm">
-                            4
-                        </div>
-                        <div>
-                            <h3 class="text-lg font-bold text-slate-900">Layanan & Peralatan Tambahan (Opsional)</h3>
-                            <p class="text-xs text-slate-500">Peralatan siap di lapangan sebelum sesi bermain dimulai</p>
-                        </div>
-                    </div>
+                <!-- STEP 4: PILIH TRAINER -->
+<div class="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xs">
+    <div class="flex items-center gap-3 mb-6">
+        <div class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-sm">
+            4
+        </div>
+        <div>
+            <h3 class="text-lg font-bold text-slate-900">Pilih Trainer</h3>
+            <p class="text-xs text-slate-500">
+                Pilih trainer jika ingin menggunakan layanan Coach Privat.
+            </p>
+        </div>
+    </div>
 
-                    <div class="space-y-3">
-                        @foreach($services as $svc)
-                            <div class="flex items-center justify-between p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
-                                <div>
-                                    <h4 class="text-sm font-bold text-slate-900">{{ $svc->nama_layanan }}</h4>
-                                    <p class="text-xs text-emerald-600 font-semibold">Rp {{ number_format($svc->harga, 0, ',', '.') }} / item</p>
-                                </div>
-                                <div class="flex items-center gap-3">
-                                    <label class="text-xs text-slate-400 font-medium">Qty:</label>
-                                    <input type="number" 
-                                           name="services[{{ $svc->id }}]" 
-                                           value="0" 
-                                           min="0" 
-                                           max="10" 
-                                           onchange="recalculatePrice()"
-                                           class="w-16 px-2 py-1.5 rounded-xl border border-slate-200 bg-white text-center font-bold text-sm focus:ring-2 focus:ring-emerald-500">
-                                </div>
-                            </div>
-                        @endforeach
-                    </div>
+    <select
+        name="trainer_id"
+        id="trainer_id"
+        onchange="recalculatePrice()"
+        class="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-hidden text-sm font-medium"
+    >
+        <option value="">Tanpa Trainer</option>
+
+        @foreach($trainers as $trainer)
+            <option value="{{ $trainer->id }}">
+                {{ $trainer->nama_pelatih }}
+            </option>
+        @endforeach
+    </select>
+
+    @if($trainers->isEmpty())
+        <p class="mt-3 text-xs text-amber-600">
+            Belum ada trainer aktif yang tersedia.
+        </p>
+    @endif
+</div>
+
+                <!-- STEP 5: LAYANAN TAMBAHAN -->
+<div class="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xs">
+    <div class="flex items-center gap-3 mb-6">
+        <div class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-sm">
+            5
+        </div>
+        <div>
+            <h3 class="text-lg font-bold text-slate-900">Layanan Tambahan</h3>
+            <p class="text-xs text-slate-500">
+                Tambahkan perlengkapan atau layanan untuk booking Anda.
+            </p>
+        </div>
+    </div>
+
+    <div class="space-y-3">
+        @foreach($services as $service)
+            <div class="flex items-center justify-between gap-4 p-4 rounded-2xl border border-slate-200 bg-slate-50">
+                <div class="min-w-0">
+                    <p class="text-sm font-semibold text-slate-900">
+                        {{ $service->nama_layanan }}
+                    </p>
+                    <p class="text-xs text-slate-500 mt-1">
+                        Rp {{ number_format($service->harga, 0, ',', '.') }}
+                        / item
+                    </p>
                 </div>
 
-                <!-- STEP 5: DATA PEMESAN -->
+                <div class="flex items-center gap-2 shrink-0">
+                    <button
+                        type="button"
+                        onclick="ubahQtyService({{ $service->id }}, -1)"
+                        class="w-9 h-9 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold hover:bg-slate-100"
+                    >
+                        −
+                    </button>
+
+                    <input
+    type="number"
+    name="services[{{ $service->id }}]"
+    id="service-{{ $service->id }}"
+    value="0"
+    min="0"
+    class="w-14 h-9 text-center rounded-xl border border-slate-200 bg-white text-sm font-semibold"
+    onchange="recalculatePrice()"
+    @if($service->id === 3)
+        data-coach-service="true"
+    @endif
+>
+
+                    <button
+                        type="button"
+                        onclick="ubahQtyService({{ $service->id }}, 1)"
+                        class="w-9 h-9 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold hover:bg-slate-100"
+                    >
+                        +
+                    </button>
+                </div>
+            </div>
+        @endforeach
+    </div>
+
+    <div
+        id="trainer-service-warning"
+        class="hidden mt-4 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 text-xs font-medium"
+    >
+        Silakan pilih layanan Coach Privat jika ingin menggunakan trainer.
+    </div>
+</div>
+
+    <div class="flex items-center justify-between mb-6">
+        <div>
+            <h3 class="text-lg font-bold text-slate-900">
+                <!-- STEP 6: DATA PEMESAN -->
                 <div class="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xs">
                     <div class="flex items-center gap-3 mb-6">
                         <div class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-sm">
-                            5
+                            6
                         </div>
                         <div>
-                            <h3 class="text-lg font-bold text-slate-900">Informasi Pemesan</h3>
-                            <p class="text-xs text-slate-500">Diperlukan untuk verifikasi WhatsApp dan penerbitan invoice resmi</p>
+                            <h3 class="text-lg font-bold text-slate-900">Data Pemesan</h3>
+                            <p class="text-xs text-slate-500">
+                                Isi data yang dapat dihubungi untuk konfirmasi booking.
+                            </p>
                         </div>
                     </div>
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div class="sm:col-span-2">
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap *</label>
-                            <input type="text" 
-                                   name="nama_pelanggan" 
-                                   required 
-                                   value="{{ Auth::check() ? Auth::user()->name : old('nama_pelanggan') }}"
-                                   placeholder="Contoh: Budi Santoso"
-                                   class="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 text-sm">
+                            <label for="nama_pelanggan" class="block text-xs font-semibold text-slate-700 mb-2">
+                                Nama Lengkap
+                            </label>
+                            <input
+                                type="text"
+                                name="nama_pelanggan"
+                                id="nama_pelanggan"
+                                value="{{ old('nama_pelanggan', auth()->user()?->customer?->nama_pelanggan ?? auth()->user()?->name ?? '') }}"
+                                required
+                                maxlength="255"
+                                class="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-hidden text-sm font-medium"
+                                placeholder="Nama lengkap"
+                            >
                         </div>
+
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">Email Aktif *</label>
-                            <input type="email" 
-                                   name="email" 
-                                   required 
-                                   value="{{ Auth::check() ? Auth::user()->email : old('email') }}"
-                                   placeholder="nama@email.com"
-                                   class="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 text-sm">
+                            <label for="email" class="block text-xs font-semibold text-slate-700 mb-2">
+                                Email
+                            </label>
+                            <input
+                                type="email"
+                                name="email"
+                                id="email"
+                                value="{{ old('email', auth()->user()?->email ?? '') }}"
+                                required
+                                maxlength="255"
+                                class="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-hidden text-sm font-medium"
+                                placeholder="nama@email.com"
+                            >
                         </div>
+
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">Nomor WhatsApp Aktif *</label>
-                            <input type="text" 
-                                   name="no_hp" 
-                                   required 
-                                   value="{{ (Auth::check() && Auth::user()->customer) ? Auth::user()->customer->no_hp : old('no_hp') }}"
-                                   placeholder="081234567890"
-                                   class="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 text-sm">
+                            <label for="no_hp" class="block text-xs font-semibold text-slate-700 mb-2">
+                                Nomor WhatsApp
+                            </label>
+                            <input
+                                type="text"
+                                name="no_hp"
+                                id="no_hp"
+                                value="{{ old('no_hp', auth()->user()?->customer?->no_hp ?? '') }}"
+                                required
+                                minlength="8"
+                                maxlength="20"
+                                class="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-hidden text-sm font-medium"
+                                placeholder="08xxxxxxxxxx"
+                            >
                         </div>
                     </div>
                 </div>
-
             </div>
 
-            <!-- RIGHT COLUMN: Price Card & Promo (4 Cols Sticky) -->
-            <div class="lg:col-span-4 sticky top-24 space-y-6">
-                
-                <!-- PROMO INPUT CARD -->
-                <div class="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs">
-                    <h4 class="text-sm font-bold text-slate-900 mb-2">Punya Kode Promo?</h4>
-                    <div class="flex gap-2">
-                        <input type="text" 
-                               name="promo_code" 
-                               id="promo_code" 
-                               placeholder="Contoh: PADEL10"
-                               class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono uppercase font-bold focus:ring-2 focus:ring-emerald-500">
-                        <button type="button" 
-                                onclick="recalculatePrice()"
-                                class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition shrink-0">
-                            Terapkan
-                        </button>
-                    </div>
-                    <p id="promo-status" class="text-[11px] mt-2 hidden"></p>
-                </div>
-
-                <!-- RINGKASAN BIAYA & CHECKOUT -->
-                <div class="bg-slate-900 text-white rounded-3xl p-6 sm:p-8 shadow-xl relative overflow-hidden">
-                    <h3 class="text-lg font-bold mb-6 flex items-center justify-between">
-                        <span>Ringkasan Biaya</span>
-                        <span class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-400 font-normal">Auto Calculator</span>
-                    </h3>
-
-                    <div class="space-y-3.5 text-xs text-slate-300 border-b border-slate-800 pb-6">
-                        <div class="flex justify-between">
-                            <span>Sewa Lapangan</span>
-                            <span class="font-semibold text-white" id="summary-court-subtotal">Rp 0</span>
+            <!-- RIGHT COLUMN: RINGKASAN BOOKING -->
+            <div class="lg:col-span-4">
+                <div class="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xs lg:sticky lg:top-6">
+                    <div class="flex items-center justify-between mb-6">
+                        <div>
+                            <h3 class="text-lg font-bold text-slate-900">
+                                Ringkasan Booking
+                            </h3>
+                            <p class="text-xs text-slate-500 mt-1">
+                                Periksa detail sebelum melanjutkan
+                            </p>
                         </div>
-                        <div class="flex justify-between">
-                            <span>Layanan Tambahan</span>
-                            <span class="font-semibold text-white" id="summary-services-subtotal">Rp 0</span>
-                        </div>
-                        <div class="flex justify-between text-emerald-400">
-                            <span>Diskon Promo</span>
-                            <span class="font-semibold" id="summary-discount">-Rp 0</span>
+
+                        <div class="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                            ✓
                         </div>
                     </div>
 
-                    <div class="py-6 border-b border-slate-800 space-y-3">
-                        <div class="flex justify-between items-baseline">
-                            <span class="text-sm text-slate-300 font-medium">Grand Total</span>
-                            <span class="text-2xl font-extrabold text-white" id="summary-grand-total">Rp 0</span>
+                    <div class="mb-5">
+                        <label for="promo_code" class="block text-xs font-semibold text-slate-700 mb-2">
+                            Kode Promo
+                        </label>
+
+                        <input
+                            type="text"
+                            name="promo_code"
+                            id="promo_code"
+                            value="{{ old('promo_code') }}"
+                            oninput="recalculatePrice()"
+                            class="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-hidden text-sm uppercase"
+                            placeholder="KODE PROMO"
+                        >
+
+                        <p id="promo-status" class="hidden text-xs mt-2 font-medium"></p>
+                    </div>
+
+                    <div
+                        id="collision-alert"
+                        class="hidden mb-5 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold"
+                    ></div>
+
+                    <div class="space-y-4 text-sm">
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-500">Lapangan</span>
+                            <span id="summary-court-subtotal" class="font-semibold text-slate-900">
+                                Rp 0
+                            </span>
                         </div>
-                        <div class="flex justify-between items-baseline p-3 rounded-2xl bg-emerald-950/60 border border-emerald-500/30">
+
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-500">Layanan</span>
+                            <span id="summary-services-subtotal" class="font-semibold text-slate-900">
+                                Rp 0
+                            </span>
+                        </div>
+
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-500">Diskon</span>
+                            <span id="summary-discount" class="font-semibold text-emerald-600">
+                                -Rp 0
+                            </span>
+                        </div>
+
+                        <div class="border-t border-slate-200 pt-4">
                             <div>
-                                <span class="text-xs font-bold text-emerald-300 block">Kewajiban DP (50%)</span>
-                                <span class="text-[10px] text-slate-400">Dibayar untuk konfirmasi</span>
+                                <p class="text-xs text-slate-500">Total Booking</p>
+                                <p id="summary-grand-total" class="text-2xl font-extrabold text-slate-900 mt-1">
+                                    Rp 0
+                                </p>
                             </div>
-                            <span class="text-lg font-black text-emerald-400" id="summary-dp">Rp 0</span>
+                        </div>
+
+                        <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-100">
+                            <div class="flex items-center justify-between gap-4">
+                                <div>
+                                    <p class="text-xs font-semibold text-emerald-700">
+                                        DP 50%
+                                    </p>
+                                    <p class="text-[11px] text-emerald-600 mt-1">
+                                        Dibayarkan untuk mengamankan booking
+                                    </p>
+                                </div>
+
+                                <span id="summary-dp" class="text-lg font-extrabold text-emerald-700">
+                                    Rp 0
+                                </span>
+                            </div>
                         </div>
                     </div>
 
-                    <button type="submit" 
-                            id="btn-submit-booking"
-                            class="w-full mt-6 py-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/25 transition-all flex items-center justify-center gap-2">
-                        <span>Konfirmasi & Buat Reservasi</span>
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
+                    <button
+                        type="submit"
+                        id="btn-submit-booking"
+                        class="w-full mt-6 px-5 py-4 rounded-2xl bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 transition shadow-sm"
+                    >
+                        Lanjutkan ke Pembayaran
                     </button>
 
-                    <p class="text-[11px] text-slate-400 text-center mt-4 leading-relaxed">
-                        Setelah booking tersimpan, Anda akan diarahkan ke WhatsApp Admin dan dapat mengunggah bukti transfer DP 50%.
+                    <p class="text-[11px] text-center text-slate-400 mt-3 leading-relaxed">
+                        Dengan melanjutkan, Anda menyetujui detail booking dan ketentuan pembayaran PadelFit Arena.
                     </p>
                 </div>
-
             </div>
-
         </div>
     </form>
 </div>
-
 @push('scripts')
 <script>
     function pilihCourt(id, element) {
@@ -332,72 +460,176 @@
         element.classList.add('bg-emerald-600', 'text-white', 'border-emerald-600', 'shadow-sm');
         recalculatePrice();
     }
+function ubahQtyService(serviceId, perubahan) {
+const input = document.getElementById('service-' + serviceId);
+
+if (!input) {
+    return;
+}
+
+const isCoachService = input.dataset.coachService === 'true';
+const trainerId = document.getElementById('trainer_id')?.value || '';
+
+// Coach Privat hanya boleh digunakan jika trainer dipilih
+if (isCoachService) {
+    if (!trainerId) {
+        input.value = 0;
+        recalculatePrice();
+        return;
+    }
+
+    // Coach Privat hanya 1 layanan per booking
+    input.value = 1;
+    recalculatePrice();
+    return;
+}
+
+// Service biasa
+let qty = parseInt(input.value || 0) + perubahan;
+
+if (qty < 0) {
+    qty = 0;
+}
+
+input.value = qty;
+
+recalculatePrice();
+
+}
 
     function recalculatePrice() {
-        const courtId = document.getElementById('court_id').value;
-        const tanggal = document.getElementById('tanggal_main').value;
-        const jamMulai = document.getElementById('jam_mulai').value;
-        const durasi = document.getElementById('durasi').value;
-        const promoCode = document.getElementById('promo_code').value;
+const courtId = document.getElementById('court_id').value;
+const tanggal = document.getElementById('tanggal_main').value;
+const jamMulai = document.getElementById('jam_mulai').value;
+const durasi = document.getElementById('durasi').value;
+const promoCode = document.getElementById('promo_code').value;
+const trainerId = document.getElementById('trainer_id')?.value || '';
 
-        // Collect services
-        const services = {};
-        document.querySelectorAll('input[name^="services["]').forEach(inp => {
-            const match = inp.name.match(/services\[(\d+)\]/);
-            if (match && parseInt(inp.value) > 0) {
-                services[match[1]] = parseInt(inp.value);
-            }
-        });
+const coachServiceInput = document.querySelector(
+    'input[data-coach-service="true"]'
+);
 
-        fetch('{{ route('booking.check-price') }}', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRF-TOKEN': '{{ csrf_token() }}'
-            },
-            body: JSON.stringify({
-                court_id: courtId,
-                tanggal_main: tanggal,
-                jam_mulai: jamMulai,
-                durasi: durasi,
-                services: services,
-                promo_code: promoCode
-            })
-        })
-        .then(res => res.json())
-        .then(data => {
-            document.getElementById('summary-court-subtotal').innerText = 'Rp ' + data.court_subtotal.toLocaleString('id-ID');
-            document.getElementById('summary-services-subtotal').innerText = 'Rp ' + data.services_subtotal.toLocaleString('id-ID');
-            document.getElementById('summary-discount').innerText = '-Rp ' + data.discount.toLocaleString('id-ID');
-            document.getElementById('summary-grand-total').innerText = 'Rp ' + data.grand_total.toLocaleString('id-ID');
-            document.getElementById('summary-dp').innerText = 'Rp ' + data.dp_amount.toLocaleString('id-ID');
-            document.getElementById('display-jam-selesai').innerText = jamMulai + ' — ' + data.jam_selesai + ' WIB (' + durasi + ' Jam)';
+// Trainer dipilih = Coach Privat otomatis 1
+// Tanpa trainer = Coach Privat otomatis 0
+if (coachServiceInput) {
+    coachServiceInput.value = trainerId ? 1 : 0;
+}
 
-            // Promo status message
-            const promoStatus = document.getElementById('promo-status');
-            if (data.promo_message) {
-                promoStatus.innerText = data.promo_message;
-                promoStatus.classList.remove('hidden', 'text-rose-500', 'text-emerald-600');
-                promoStatus.classList.add(data.discount > 0 ? 'text-emerald-600' : 'text-rose-500');
-            } else {
-                promoStatus.classList.add('hidden');
-            }
+const services = {};
 
-            // Collision alert
-            const alertBox = document.getElementById('collision-alert');
-            const submitBtn = document.getElementById('btn-submit-booking');
-            if (data.is_collision) {
-                alertBox.classList.remove('hidden');
-                submitBtn.disabled = true;
-                submitBtn.classList.add('opacity-50', 'cursor-not-allowed');
-            } else {
-                alertBox.classList.add('hidden');
-                submitBtn.disabled = false;
-                submitBtn.classList.remove('opacity-50', 'cursor-not-allowed');
-            }
-        })
-        .catch(err => console.error(err));
+document.querySelectorAll('input[name^="services["]').forEach(input => {
+    const match = input.name.match(/services\[(\d+)\]/);
+    const quantity = parseInt(input.value || 0);
+
+    if (match && quantity > 0) {
+        services[match[1]] = quantity;
     }
+});
+
+const email = document.querySelector('input[name="email"]')?.value || '';
+const noHp = document.querySelector('input[name="no_hp"]')?.value || '';
+
+fetch('{{ route('booking.check-price') }}', {
+    method: 'POST',
+    headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-TOKEN': '{{ csrf_token() }}'
+    },
+    body: JSON.stringify({
+        court_id: courtId,
+        tanggal_main: tanggal,
+        jam_mulai: jamMulai,
+        durasi: durasi,
+        trainer_id: trainerId,
+        services: services,
+        promo_code: promoCode,
+        email: email,
+        no_hp: noHp
+    })
+})
+.then(res => res.json())
+.then(data => {
+    document.getElementById('summary-court-subtotal').innerText =
+        'Rp ' + data.court_subtotal.toLocaleString('id-ID');
+
+    document.getElementById('summary-services-subtotal').innerText =
+        'Rp ' + data.services_subtotal.toLocaleString('id-ID');
+
+    document.getElementById('summary-discount').innerText =
+        '-Rp ' + data.discount.toLocaleString('id-ID');
+
+    document.getElementById('summary-grand-total').innerText =
+        'Rp ' + data.grand_total.toLocaleString('id-ID');
+
+    document.getElementById('summary-dp').innerText =
+        'Rp ' + data.dp_amount.toLocaleString('id-ID');
+
+    document.getElementById('display-jam-selesai').innerText =
+        jamMulai + ' — ' + data.jam_selesai +
+        ' WIB (' + durasi + ' Jam)' +
+        (data.is_package_applied ? ' • Paket Hemat 3 Jam' : '');
+
+    // Promo status
+    const promoStatus = document.getElementById('promo-status');
+
+    if (data.promo_message) {
+        promoStatus.innerText = data.promo_message;
+        promoStatus.classList.remove(
+            'hidden',
+            'text-rose-500',
+            'text-emerald-600'
+        );
+
+        promoStatus.classList.add(
+            data.discount > 0
+                ? 'text-emerald-600'
+                : 'text-rose-500'
+        );
+    } else {
+        promoStatus.classList.add('hidden');
+    }
+
+    // Collision alert
+    const alertBox = document.getElementById('collision-alert');
+    const inlineAlertBox = document.getElementById('collision-alert-inline');
+    const submitBtn = document.getElementById('btn-submit-booking');
+
+    const collisionMessage =
+        data.collision_message ||
+        'Slot jam yang Anda pilih bentrok dengan pesanan lain.';
+
+    if (data.is_collision) {
+        alertBox.innerText = collisionMessage;
+        alertBox.classList.remove('hidden');
+
+        if (inlineAlertBox) {
+            inlineAlertBox.innerText = collisionMessage;
+            inlineAlertBox.classList.remove('hidden');
+        }
+
+        submitBtn.disabled = true;
+        submitBtn.classList.add(
+            'opacity-50',
+            'cursor-not-allowed'
+        );
+    } else {
+        alertBox.classList.add('hidden');
+
+        if (inlineAlertBox) {
+            inlineAlertBox.classList.add('hidden');
+        }
+
+        submitBtn.disabled = false;
+        submitBtn.classList.remove(
+            'opacity-50',
+            'cursor-not-allowed'
+        );
+    }
+})
+.catch(err => console.error(err));
+
+}
+
 
     // Trigger initial calculation on page load
     document.addEventListener('DOMContentLoaded', function() {

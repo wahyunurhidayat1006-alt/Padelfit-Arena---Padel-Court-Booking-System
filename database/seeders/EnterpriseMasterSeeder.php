@@ -7,8 +7,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use App\Models\{Role, User, Customer, Court, AdditionalService, Promo, Gallery, Expense};
 
-class EnterpriseMasterSeeder extends Seeder {
-    public function run(): void {
+class EnterpriseMasterSeeder extends Seeder
+{
+    public function run(): void
+    {
         // 1. Roles: ensure customer, admin, owner exist
         $roles = ['admin', 'owner', 'customer', 'pelanggan', 'kasir', 'pelatih', 'manager'];
         foreach ($roles as $r) {
@@ -118,17 +120,17 @@ class EnterpriseMasterSeeder extends Seeder {
         );
 
         Promo::updateOrCreate(
-            ['code' => 'HEMAT50000'],
+            ['code' => 'NEW15'],
             [
-                'name' => 'Potongan Langsung Rp50.000',
-                'type' => 'fixed',
-                'value' => 50000,
-                'minimum_transaction' => 250000,
-                'maximum_discount' => 50000,
-                'start_date' => now()->subDays(5)->toDateString(),
+                'name' => 'Diskon New Customer 15%',
+                'type' => 'percentage',
+                'value' => 15,
+                'minimum_transaction' => 0,
+                'maximum_discount' => null,
+                'start_date' => now()->toDateString(),
                 'end_date' => now()->addMonths(3)->toDateString(),
-                'usage_limit' => 200,
-                'status' => 'active'
+                'usage_limit' => null,
+                'status' => 'active',
             ]
         );
 

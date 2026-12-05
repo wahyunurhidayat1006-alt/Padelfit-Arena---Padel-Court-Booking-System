@@ -19,7 +19,9 @@ Route::get('/', [HomeController::class, 'index'])->name('home');
 Route::get('/booking', [BookingController::class, 'index'])->name('booking.index');
 Route::post('/booking/check-price', [BookingController::class, 'checkPrice'])->name('booking.check-price');
 Route::post('/booking/store', [BookingController::class, 'store'])->name('booking.store');
-Route::get('/invoice/{id}/view', [CustomerController::class, 'showInvoice'])->name('invoices.public-show');
+Route::get('/invoice/view/{token}', [CustomerController::class, 'showPublicInvoice'])->name('invoices.public-show');
+Route::post('/invoice/view/{token}/upload-proof', [CustomerController::class, 'uploadGuestProof'])
+    ->name('invoices.guest-upload-proof');
 
 // --- Authentication Routes ---
 Route::middleware('guest')->group(function () {
@@ -28,12 +30,16 @@ Route::middleware('guest')->group(function () {
     Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
     Route::post('/register', [AuthController::class, 'register']);
 });
-Route::post('/logout', [AuthController::class, 'logout'])->name('logout')->middleware('auth');
+
+Route::post('/logout', [AuthController::class, 'logout'])
+    ->name('logout')
+    ->middleware('auth');
 
 // --- Customer Portal Routes ---
 Route::middleware(['auth', 'role:customer,pelanggan,admin,owner'])->group(function () {
+
     Route::get('/dashboard', [CustomerController::class, 'index'])->name('dashboard');
-    
+
     // Bookings
     Route::get('/customer/bookings', [CustomerController::class, 'bookings'])->name('customer.bookings.index');
     Route::get('/customer/bookings/{id}', [CustomerController::class, 'showBooking'])->name('customer.bookings.show');
@@ -59,50 +65,58 @@ Route::middleware(['auth', 'role:customer,pelanggan,admin,owner'])->group(functi
 });
 
 // --- Admin Operations Portal Routes ---
-Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->group(function () {
-    Route::get('/', [AdminController::class, 'dashboard'])->name('dashboard');
-    
-    // Bookings & Calendar
-    Route::get('/bookings', [AdminController::class, 'bookings'])->name('bookings.index');
-    Route::get('/bookings/{id}', [AdminController::class, 'showBooking'])->name('bookings.show');
-    Route::get('/calendar', [AdminController::class, 'calendar'])->name('calendar');
+Route::middleware(['auth', 'role:admin,owner'])
+    ->prefix('admin')
+    ->name('admin.')
+    ->group(function () {
 
-    // Payments
-    Route::get('/payments', [AdminController::class, 'payments'])->name('payments.index');
-    Route::post('/payments/{id}/verify', [AdminController::class, 'verifyPayment'])->name('payments.verify');
+        Route::get('/', [AdminController::class, 'dashboard'])->name('dashboard');
 
-    // Check-in & Completion
-    Route::get('/checkin', [AdminController::class, 'checkinIndex'])->name('checkin.index');
-    Route::post('/checkin', [AdminController::class, 'processCheckin'])->name('checkin.process');
-    Route::post('/bookings/{id}/complete', [AdminController::class, 'processComplete'])->name('bookings.complete');
+        // Bookings & Calendar
+        Route::get('/bookings', [AdminController::class, 'bookings'])->name('bookings.index');
+        Route::get('/bookings/{id}', [AdminController::class, 'showBooking'])->name('bookings.show');
+        Route::get('/calendar', [AdminController::class, 'calendar'])->name('calendar');
 
-    // Reschedule & Cancellation Management
-    Route::post('/reschedule/{id}', [AdminController::class, 'handleReschedule'])->name('reschedule.handle');
-    Route::post('/cancellation/{id}', [AdminController::class, 'handleCancellation'])->name('cancellation.handle');
+        // Payments
+        Route::get('/payments', [AdminController::class, 'payments'])->name('payments.index');
+        Route::post('/payments/{id}/verify', [AdminController::class, 'verifyPayment'])->name('payments.verify');
 
-    // Masters Management
-    Route::get('/customers', [AdminController::class, 'customers'])->name('customers.index');
-    Route::get('/courts', [AdminController::class, 'courts'])->name('courts.index');
-    Route::post('/courts/{id}', [AdminController::class, 'updateCourt'])->name('courts.update');
-    Route::get('/services', [AdminController::class, 'services'])->name('services.index');
-    Route::post('/services/{id}', [AdminController::class, 'updateService'])->name('services.update');
-    Route::get('/promos', [AdminController::class, 'promos'])->name('promos.index');
-    Route::post('/promos', [AdminController::class, 'storePromo'])->name('promos.store');
-    Route::post('/promos/{id}/toggle', [AdminController::class, 'togglePromo'])->name('promos.toggle');
+        // Check-in & Completion
+        Route::get('/checkin', [AdminController::class, 'checkinIndex'])->name('checkin.index');
+        Route::post('/checkin', [AdminController::class, 'processCheckin'])->name('checkin.process');
+        Route::post('/bookings/{id}/complete', [AdminController::class, 'processComplete'])->name('bookings.complete');
 
-    // Content & Logs
-    Route::get('/reviews', [AdminController::class, 'reviews'])->name('reviews.index');
-    Route::post('/reviews/{id}/moderate', [AdminController::class, 'moderateReview'])->name('reviews.moderate');
-    Route::get('/gallery', [AdminController::class, 'gallery'])->name('gallery.index');
-    Route::post('/gallery', [AdminController::class, 'storeGallery'])->name('gallery.store');
-    Route::get('/logs', [AdminController::class, 'logs'])->name('logs.index');
-});
+        // Reschedule & Cancellation Management
+        Route::post('/reschedule/{id}', [AdminController::class, 'handleReschedule'])->name('reschedule.handle');
+        Route::post('/cancellation/{id}', [AdminController::class, 'handleCancellation'])->name('cancellation.handle');
+
+        // Masters Management
+        Route::get('/customers', [AdminController::class, 'customers'])->name('customers.index');
+        Route::get('/courts', [AdminController::class, 'courts'])->name('courts.index');
+        Route::post('/courts/{id}', [AdminController::class, 'updateCourt'])->name('courts.update');
+        Route::get('/services', [AdminController::class, 'services'])->name('services.index');
+        Route::post('/services/{id}', [AdminController::class, 'updateService'])->name('services.update');
+        Route::get('/promos', [AdminController::class, 'promos'])->name('promos.index');
+        Route::post('/promos', [AdminController::class, 'storePromo'])->name('promos.store');
+        Route::post('/promos/{id}/toggle', [AdminController::class, 'togglePromo'])->name('promos.toggle');
+
+        // Content & Logs
+        Route::get('/reviews', [AdminController::class, 'reviews'])->name('reviews.index');
+        Route::post('/reviews/{id}/moderate', [AdminController::class, 'moderateReview'])->name('reviews.moderate');
+        Route::get('/gallery', [AdminController::class, 'gallery'])->name('gallery.index');
+        Route::post('/gallery', [AdminController::class, 'storeGallery'])->name('gallery.store');
+        Route::get('/logs', [AdminController::class, 'logs'])->name('logs.index');
+    });
 
 // --- Owner Business Intelligence Portal Routes ---
-Route::middleware(['auth', 'role:owner'])->prefix('owner')->name('owner.')->group(function () {
-    Route::get('/', [OwnerController::class, 'dashboard'])->name('dashboard');
-    Route::get('/utilization', [OwnerController::class, 'utilization'])->name('utilization');
-    Route::get('/expenses', [OwnerController::class, 'expenses'])->name('expenses.index');
-    Route::post('/expenses', [OwnerController::class, 'storeExpense'])->name('expenses.store');
-    Route::get('/reports', [OwnerController::class, 'reports'])->name('reports.index');
-});
+Route::middleware(['auth', 'role:owner'])
+    ->prefix('owner')
+    ->name('owner.')
+    ->group(function () {
+
+        Route::get('/', [OwnerController::class, 'dashboard'])->name('dashboard');
+        Route::get('/utilization', [OwnerController::class, 'utilization'])->name('utilization');
+        Route::get('/expenses', [OwnerController::class, 'expenses'])->name('expenses.index');
+        Route::post('/expenses', [OwnerController::class, 'storeExpense'])->name('expenses.store');
+        Route::get('/reports', [OwnerController::class, 'reports'])->name('reports.index');
+    });
